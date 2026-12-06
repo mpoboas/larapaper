@@ -32,7 +32,9 @@ class DisplayController extends Controller
 
         $this->updateTelemetry->handle($request, $device);
 
-        $cycle = $this->runDisplayCycle->handle($device);
+        // reTerminal E-series front buttons (custom firmware): back, next or refresh
+        $button = strtolower((string) $request->header('button', ''));
+        $cycle = $this->runDisplayCycle->handle($device, in_array($button, ['back', 'next', 'refresh'], true) ? $button : null);
 
         $imagePath = $cycle['image_path'];
         $refreshTimeOverride = $cycle['refresh_time_override'];

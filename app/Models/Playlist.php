@@ -94,7 +94,10 @@ class Playlist extends Model
         return $score;
     }
 
-    public function getNextPlaylistItem(): ?PlaylistItem
+    /**
+     * @param  string  $direction  'next' advances, 'back' steps to the previous item, 'current' repeats the last shown one
+     */
+    public function getNextPlaylistItem(string $direction = 'next'): ?PlaylistItem
     {
         if (! $this->isActiveNow()) {
             return null;
@@ -117,8 +120,18 @@ class Playlist extends Model
             return $playlistItems->first();
         }
 
+        if ($direction === 'current') {
+            return $lastDisplayed;
+        }
+
         // Find the next item in sequence
         $currentOrder = $lastDisplayed->order;
+
+        if ($direction === 'back') {
+            // Step to the previous item, wrapping around to the last one
+            return $playlistItems->where('order', '<', $currentOrder)->last() ?? $playlistItems->last();
+        }
+
         $nextItem = $playlistItems
             ->where('order', '>', $currentOrder)
             ->first();

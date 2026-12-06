@@ -30,9 +30,13 @@ class RunDeviceDisplayCycle
      * DeviceScreenFilename can name it stably across re-renders — the firmware
      * uses that name to browse its cached screen history.
      *
+     * `$button` comes from the reTerminal front buttons: 'back' shows the previous
+     * playlist item, 'refresh' re-shows the current one with freshly fetched data,
+     * anything else advances as usual.
+     *
      * @return array{image_path: ?string, refresh_time_override: ?int, screen_identity: string, screen_prefix: string}
      */
-    public function handle(Device $device): array
+    public function handle(Device $device, ?string $button = null): array
     {
         if ($device->isPauseActive()) {
             return [
@@ -62,7 +66,7 @@ class RunDeviceDisplayCycle
 
         if ($imagePath === null) {
             ['refresh_time_override' => $refreshTimeOverride, 'identity' => $identity, 'prefix' => $prefix]
-                = $this->processPlaylist($device);
+                = $this->processPlaylist($device, $button);
             $device->refresh();
             $imageUuid = $device->current_screen_image;
             $imagePath = $imageUuid ? $this->imageResolver->resolve($device, $imageUuid) : null;
@@ -94,7 +98,7 @@ class RunDeviceDisplayCycle
      *
      * @return array{refresh_time_override: ?int, identity: string, prefix: string}
      */
-    private function processPlaylist(Device $device): array
+    private function processPlaylist(Device $device, ?string $button = null): array
     {
         // Whatever is already on screen, grouped under one history slot: we have
         // no playlist item to attribute it to.
@@ -104,7 +108,12 @@ class RunDeviceDisplayCycle
             'prefix' => DeviceScreenFilename::PREFIX_SYSTEM,
         ];
 
-        $playlistItem = $device->getNextPlaylistItem();
+        $forceRefresh = $button === 'refresh';
+        $playlistItem = $device->getNextPlaylistItem(match ($button) {
+            'back' => 'back',
+            'refresh' => 'current',
+            default => 'next',
+        });
 
         if (! $playlistItem) {
             return $unattributed;
@@ -119,7 +128,7 @@ class RunDeviceDisplayCycle
 
         foreach ($playlist->getCycleItemsStartingFrom($playlistItem) as $candidate) {
             if ($candidate->isMashup()) {
-                $this->renderMashup($device, $candidate);
+                $this->renderMashup($device, $candidate, $forceRefresh);
 
                 return [
                     'refresh_time_override' => $refreshTimeOverride,
@@ -128,7 +137,7 @@ class RunDeviceDisplayCycle
                 ];
             }
 
-            if ($this->renderSinglePlugin($device, $candidate)) {
+            if ($this->renderSinglePlugin($device, $candidate, $forceRefresh)) {
                 return [
                     'refresh_time_override' => $refreshTimeOverride,
                     'identity' => 'plugin:'.$candidate->plugin_id,
@@ -140,14 +149,14 @@ class RunDeviceDisplayCycle
         return [...$unattributed, 'refresh_time_override' => $refreshTimeOverride];
     }
 
-    private function renderSinglePlugin(Device $device, PlaylistItem $playlistItem): bool
+    private function renderSinglePlugin(Device $device, PlaylistItem $playlistItem, bool $forceRefresh = false): bool
     {
         $plugin = $playlistItem->plugin;
 
         ImageGenerationService::resetIfNotCacheable($plugin, $device, $playlistItem->text_scale_level);
         $plugin->refresh();
 
-        $isDataStale = $plugin->isDataStale();
+        $isDataStale = $plugin->isDataStale() || ($forceRefresh && $plugin->data_strategy === 'polling');
 
         if ($isDataStale) {
             $plugin->updateDataPayload();
@@ -217,13 +226,13 @@ class RunDeviceDisplayCycle
         return $this->renderPluginImage->handle($plugin, $device, existingImageId: $device->offline_screen_image);
     }
 
-    private function renderMashup(Device $device, PlaylistItem $playlistItem): void
+    private function renderMashup(Device $device, PlaylistItem $playlistItem, bool $forceRefresh = false): void
     {
         $plugins = Plugin::whereIn('id', $playlistItem->getMashupPluginIds())->get();
 
         foreach ($plugins as $plugin) {
             ImageGenerationService::resetIfNotCacheable($plugin);
-            if ($plugin->isDataStale() || $plugin->current_image === null) {
+            if ($forceRefresh || $plugin->isDataStale() || $plugin->current_image === null) {
                 $plugin->updateDataPayload();
             }
         }

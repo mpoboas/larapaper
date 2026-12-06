@@ -185,7 +185,10 @@ class Device extends Model
         return $this->hasMany(Playlist::class);
     }
 
-    public function getNextPlaylistItem(): ?PlaylistItem
+    /**
+     * @param  string  $direction  'next', 'back' or 'current' (see Playlist::getNextPlaylistItem)
+     */
+    public function getNextPlaylistItem(string $direction = 'next'): ?PlaylistItem
     {
         // Get all active playlists
         /** @var \Illuminate\Support\Collection|Playlist[] $playlists */
@@ -197,7 +200,7 @@ class Device extends Model
         // Find the first active playlist with an available item
         foreach ($playlists as $playlist) {
             if ($playlist->isActiveNow()) {
-                $nextItem = $playlist->getNextPlaylistItem();
+                $nextItem = $playlist->getNextPlaylistItem($direction);
                 if ($nextItem) {
                     return $nextItem;
                 }
