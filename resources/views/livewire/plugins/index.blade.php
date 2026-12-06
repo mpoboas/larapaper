@@ -5,6 +5,7 @@ use App\Plugins\PluginRegistry;
 use App\Services\Plugin\Transform\TransformService;
 use App\Services\PluginImportService;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -30,7 +31,11 @@ new class extends Component
 
     public $zipFile;
 
+    #[Url(as: 'sort', except: 'date_asc')]
     public string $sortBy = 'date_asc';
+
+    #[Url(as: 'q', except: '')]
+    public string $search = '';
 
     public array $native_plugins = [];
 
@@ -72,10 +77,15 @@ new class extends Component
         // Only show recipe plugins in the main list (image_webhook has its own management page)
         $userPlugins = auth()->user()?->plugins()
             ->where('plugin_type', 'recipe')
+            ->withCount('playlistItems')
             ->get()
             ->makeHidden(['render_markup', 'data_payload'])
             ->toArray();
         $allPlugins = array_merge($this->nativePlugins(), $userPlugins ?? []);
+        $term = mb_strtolower(mb_trim($this->search));
+        if (mb_strlen($term) > 1) {
+            $allPlugins = array_filter($allPlugins, fn (array $plugin): bool => str_contains(mb_strtolower($plugin['name'] ?? ''), $term));
+        }
         $allPlugins = array_values($allPlugins);
         $allPlugins = $this->sortPlugins($allPlugins);
         $this->plugins = $allPlugins;
@@ -126,6 +136,11 @@ new class extends Component
     }
 
     public function updatedSortBy(): void
+    {
+        $this->refreshPlugins();
+    }
+
+    public function updatedSearch(): void
     {
         $this->refreshPlugins();
     }
@@ -193,23 +208,21 @@ new class extends Component
 };
 ?>
 
-<div
-    class="py-12"
-    x-data="{
-        searchTerm: '',
-        showFilters: false,
-        filterPlugins(plugins) {
-            if (this.searchTerm.length <= 1) return plugins;
-            const search = this.searchTerm.toLowerCase();
-            return plugins.filter((p) => p.name.toLowerCase().includes(search));
-        },
-    }"
->
+<div class="py-12">
     <div class="mx-auto max-w-7xl sm:px-6 lg:px-8">
-        <div class="mb-6 flex items-center justify-between">
-            <h2 class="text-2xl font-semibold dark:text-gray-100">Plugins &amp; Recipes</h2>
-            <div class="flex items-center space-x-2">
-                <flux:button icon="funnel" variant="ghost" @click="showFilters = ! showFilters"></flux:button>
+        <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+                <h2 class="text-2xl font-semibold dark:text-gray-100">Plugins &amp; Recipes</h2>
+                <flux:text class="mt-1">{{ count($this->plugins) }} {{ \Illuminate\Support\Str::plural('plugin', count($this->plugins)) }}{{ mb_strlen(mb_trim($search)) > 1 ? ' matching "'.$search.'"' : '' }}</flux:text>
+            </div>
+            <div class="flex items-center gap-2">
+                {{-- Back to wherever the catalog was left (source, filters, page) --}}
+                <flux:button
+                    icon="book-open"
+                    href="{{ route('plugins.catalog') }}"
+                    x-data
+                    x-on:click.prevent="window.location.href = '{{ route('plugins.catalog') }}' + (localStorage.getItem('larapaper.catalog.query') || '')"
+                >Browse catalog</flux:button>
                 <flux:dropdown>
                     <flux:button variant="primary" icon="plus" icon:trailing="chevron-down">Add …</flux:button>
                     <flux:menu>
@@ -217,14 +230,10 @@ new class extends Component
                             <flux:menu.item icon="plus">Add Recipe</flux:menu.item>
                         </flux:modal.trigger>
                         <flux:separator />
-                        <flux:modal.trigger name="import-from-catalog">
-                            <flux:menu.item icon="book-open">Import from OSS Catalog</flux:menu.item>
-                        </flux:modal.trigger>
                         @if (config('services.trmnl.liquid_enabled'))
-                            <flux:modal.trigger name="import-from-trmnl-catalog">
-                                <flux:menu.item icon="book-open">Import from TRMNL Catalog</flux:menu.item>
-                            </flux:modal.trigger>
+                            <flux:menu.item icon="globe-alt" href="{{ route('plugins.catalog', ['source' => 'trmnl']) }}">TRMNL Catalog</flux:menu.item>
                         @endif
+                        <flux:menu.item icon="code-bracket" href="{{ route('plugins.catalog', ['source' => 'oss']) }}">Community (OSS) Catalog</flux:menu.item>
                         <flux:separator />
                         <flux:modal.trigger name="import-zip">
                             <flux:menu.item icon="archive-box">Import Recipe Archive</flux:menu.item>
@@ -237,28 +246,23 @@ new class extends Component
             </div>
         </div>
 
-        <div x-show="showFilters" class="mb-6 flex flex-col gap-4 sm:flex-row" style="display: none">
+        <div class="mb-6 flex flex-col gap-3 sm:flex-row">
             <div class="flex-1">
                 <flux:input
-                    x-model="searchTerm"
-                    placeholder="Search plugins by name (min. 2 characters)..."
+                    wire:model.live.debounce.250ms="search"
+                    placeholder="Search plugins by name…"
                     icon="magnifying-glass"
+                    clearable
                 />
             </div>
-            <div class="sm:w-64">
-                <flux:select wire:model.live="sortBy">
-                    <option value="date_asc">Oldest First</option>
-                    <option value="date_desc">Newest First</option>
-                    <option value="name_asc">Name (A-Z)</option>
-                    <option value="name_desc">Name (Z-A)</option>
+            <div class="sm:w-56">
+                <flux:select wire:model.live="sortBy" aria-label="Sort">
+                    <option value="date_asc">Oldest first</option>
+                    <option value="date_desc">Newest first</option>
+                    <option value="name_asc">Name (A–Z)</option>
+                    <option value="name_desc">Name (Z–A)</option>
                 </flux:select>
             </div>
-        </div>
-
-        <div x-show="searchTerm.length > 1" class="mb-4" style="display: none">
-            <p class="text-sm text-zinc-600 dark:text-zinc-400">
-                <span x-text="'Showing results for: ' + searchTerm"></span>
-            </p>
         </div>
 
         <flux:modal name="import-zip" class="md:w-96">
@@ -324,62 +328,6 @@ new class extends Component
                         <flux:button type="submit" variant="primary">Import</flux:button>
                     </div>
                 </form>
-            </div>
-        </flux:modal>
-
-        <flux:modal name="import-from-catalog">
-            <div class="space-y-6">
-                <div>
-                    <flux:heading size="lg"
-                        >Import from Catalog
-                        <flux:badge color="blue" class="ml-2">Beta</flux:badge>
-                    </flux:heading>
-                    <flux:subheading
-                        >Browse and install Recipes from the community. Add yours
-                        <a href="https://github.com/bnussbau/trmnl-recipe-catalog" class="underline" target="_blank"
-                            >here</a
-                        >.</flux:subheading>
-                </div>
-                <livewire:catalog.index />
-            </div>
-        </flux:modal>
-
-        <flux:modal name="import-from-trmnl-catalog">
-            <div class="space-y-6">
-                <div>
-                    <flux:heading size="lg"
-                        >Import from TRMNL Recipe Catalog
-                        <flux:badge color="yellow" class="ml-2">Alpha</flux:badge>
-                    </flux:heading>
-                    <flux:callout class="mt-4 mb-4" color="yellow">
-                        <flux:heading size="sm">Limitations</flux:heading>
-                        <ul class="mt-2 list-disc pl-5">
-                            <li>
-                                <flux:text>Requires <span class="font-mono">trmnl-liquid-cli</span> 0.3.0 or later.</flux:text>
-                            </li>
-                            <li>
-                                <flux:text
-                                    >API responses in formats other than <span class="font-mono">JSON</span> are not yet
-                                    fully supported.</flux:text>
-                            </li>
-                            @unless ($this->transformIsEnabled())
-                                <li>
-                                    <flux:text>Transform/Serverless is not yet supported</flux:text>
-                                </li>
-                            @endunless
-                            <li>
-                                <flux:text>There are limitations in payload size (Data Payload, Template).</flux:text>
-                            </li>
-                        </ul>
-                        <flux:text class="mt-1"
-                            >Please report issues, aside from the known limitations, on
-                            <a href="https://github.com/usetrmnl/larapaper/issues/new" target="_blank" class="underline"
-                                >GitHub</a
-                            >. Include the recipe URL.</flux:text>
-                        </li>
-                    </flux:callout>
-                </div>
-                <livewire:catalog.trmnl />
             </div>
         </flux:modal>
 
@@ -481,14 +429,17 @@ new class extends Component
             $allPlugins = $this->plugins;
         @endphp
 
+        @if (empty($allPlugins))
+            <div class="rounded-xl border border-dashed border-zinc-300 py-12 text-center dark:border-zinc-700">
+                <flux:icon name="puzzle-piece" class="mx-auto size-10 text-zinc-400" />
+                <flux:heading class="mt-3">No plugins match "{{ $search }}"</flux:heading>
+                <flux:button size="sm" variant="ghost" class="mt-2" wire:click="$set('search', '')">Clear search</flux:button>
+            </div>
+        @endif
+
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 md:grid-cols-3 lg:grid-cols-4">
             @foreach ($allPlugins as $index => $plugin)
-                <div
-                    wire:key="plugin-{{ $plugin['id'] ?? $plugin['name'] ?? $index }}"
-                    x-data="{ pluginName: {{ json_encode(strtolower($plugin['name'] ?? '')) }} }"
-                    x-show="searchTerm.length <= 1 || pluginName.includes(searchTerm.toLowerCase())"
-                    class="h-full"
-                >
+                <div wire:key="plugin-{{ $plugin['id'] ?? $plugin['name'] ?? $index }}" class="h-full">
                     <a
                         href="{{ $plugin['detail_view_url'] ?? route('plugins.recipe', ['plugin' => $plugin['id']]) }}"
                         class="group block h-full"
@@ -521,7 +472,26 @@ new class extends Component
                                     @endif
                                 </div>
 
-                                <flux:heading class="min-w-0 flex-1 truncate">{{ $plugin['name'] }}</flux:heading>
+                                <div class="min-w-0 flex-1">
+                                    <flux:heading class="truncate">{{ $plugin['name'] }}</flux:heading>
+                                    @isset($plugin['id'])
+                                        <flux:text size="sm" class="truncate">
+                                            {{ match ($plugin['data_strategy'] ?? null) {
+                                                'polling' => 'Polling · every '.($plugin['data_stale_minutes'] ?? '?').' min',
+                                                'webhook' => 'Webhook',
+                                                'static' => 'Static',
+                                                default => 'Recipe',
+                                            } }}
+                                        </flux:text>
+                                    @else
+                                        <flux:text size="sm">Built-in</flux:text>
+                                    @endisset
+                                </div>
+                                @if (($plugin['playlist_items_count'] ?? 0) > 0)
+                                    <flux:tooltip content="Used in {{ $plugin['playlist_items_count'] }} playlist {{ \Illuminate\Support\Str::plural('item', $plugin['playlist_items_count']) }}">
+                                        <flux:badge size="sm" color="green" icon="play">{{ $plugin['playlist_items_count'] }}</flux:badge>
+                                    </flux:tooltip>
+                                @endif
                             </div>
                         </flux:card>
                     </a>

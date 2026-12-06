@@ -22,6 +22,7 @@ use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
@@ -126,6 +127,16 @@ class Plugin extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Playlist items that show this plugin on its own (mashups reference plugins by id in JSON).
+     *
+     * @return HasMany<PlaylistItem, $this>
+     */
+    public function playlistItems(): HasMany
+    {
+        return $this->hasMany(PlaylistItem::class);
     }
 
     /**

@@ -20,6 +20,7 @@ Route::middleware(['auth'])->group(function () {
     Route::livewire('/device-palettes', 'device-palettes.index')->name('device-palettes.index');
 
     Route::livewire('plugins', 'plugins.index')->name('plugins.index');
+    Route::livewire('plugins/catalog', 'catalog.browse')->name('plugins.catalog');
 
     Route::livewire('plugins/recipe/{plugin}', 'plugins.recipe')->name('plugins.recipe');
     Route::livewire('plugins/markup', 'plugins.markup')->name('plugins.markup');
