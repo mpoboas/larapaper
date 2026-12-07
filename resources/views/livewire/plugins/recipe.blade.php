@@ -90,6 +90,9 @@ new class extends Component
 
     public string $preview_size = 'full';
 
+    /** 'device' shows the image as the selected model renders it (its palette and bit depth); 'html' shows the raw markup. */
+    public string $preview_mode = 'device';
+
     public array $markup_layouts = [];
 
     public array $active_tabs = [];
@@ -865,9 +868,47 @@ PHP,
             );
         } catch (LiquidException $e) {
             $this->dispatch('preview-error', message: $e->toLiquidErrorMessage());
+
+            return;
         } catch (Exception $e) {
             $this->dispatch('preview-error', message: $e->getMessage());
+
+            return;
         }
+
+        if ($this->preview_mode === 'device') {
+            $this->renderImage();
+        }
+    }
+
+    public function updatedPreviewMode(): void
+    {
+        if ($this->preview_mode !== 'device') {
+            $this->preview_mode = 'html';
+        }
+
+        $this->renderPreview($this->preview_size);
+    }
+
+    /**
+     * Palette of the model selected for the preview, for the swatches under the image.
+     *
+     * @return array{model: string, palette: ?string, colors: list<string>, grays: ?int}|null
+     */
+    public function previewPalette(): ?array
+    {
+        $deviceModel = DeviceModel::with('palette')->find($this->preview_device_model_id);
+
+        if (! $deviceModel instanceof DeviceModel) {
+            return null;
+        }
+
+        return [
+            'model' => $deviceModel->label ?? $deviceModel->name,
+            'palette' => $deviceModel->palette?->name,
+            'colors' => array_values($deviceModel->palette?->colors ?? []),
+            'grays' => $deviceModel->palette?->grays ?? ($deviceModel->colors ?: null),
+        ];
     }
 
     private function createPreviewDevice(): Device
@@ -1360,8 +1401,12 @@ PHP,
 
         <flux:modal name="preview-plugin" class="max-h-[90vh] min-w-[850px]">
             <div class="flex max-h-[90vh] min-h-0 flex-col gap-4">
-                <div class="flex shrink-0 items-center gap-4">
+                <div class="flex shrink-0 flex-wrap items-center gap-4 pr-8">
                     <flux:heading size="lg">Preview {{ $plugin->name }}</flux:heading>
+                    <flux:radio.group wire:model.live="preview_mode" variant="segmented" size="sm">
+                        <flux:radio value="device" label="On device" icon="device-tablet" />
+                        <flux:radio value="html" label="HTML" icon="code-bracket" />
+                    </flux:radio.group>
                     <flux:field class="w-48">
                         <flux:select wire:model.live="preview_device_model_id">
                             @foreach ($this->getDeviceModels() as $group)
@@ -1373,14 +1418,25 @@ PHP,
                             @endforeach
                         </flux:select>
                     </flux:field>
-                    <flux:button icon="camera" wire:click="renderImage" :disabled="$this->userBladeRenderingIsBlocked()"
-                        >Render Image</flux:button>
+                    <flux:tooltip content="{{ $preview_mode === 'device' ? 'Render the device image again' : 'Render the device image' }}">
+                        <flux:button icon="arrow-path" wire:click="renderImage" :disabled="$this->userBladeRenderingIsBlocked()" size="sm" variant="ghost" aria-label="Render again" />
+                    </flux:tooltip>
                 </div>
 
                 <div
                     id="preview-stage"
-                    class="flex min-h-[50vh] w-full flex-1 items-center justify-center overflow-hidden rounded-lg bg-white dark:bg-zinc-900"
+                    class="relative flex min-h-[50vh] w-full flex-1 items-center justify-center overflow-hidden rounded-lg bg-white dark:bg-zinc-900"
                 >
+                    <div
+                        wire:loading.flex
+                        wire:target="renderImage,renderPreview,preview_mode,preview_device_model_id"
+                        class="absolute inset-0 z-10 items-center justify-center bg-white/70 dark:bg-zinc-900/70"
+                    >
+                        <div class="flex items-center gap-2 rounded-lg bg-white px-3 py-2 shadow-sm dark:bg-zinc-800">
+                            <flux:icon.loading class="size-4" />
+                            <flux:text size="sm">{{ $preview_mode === 'device' ? 'Rendering for the device…' : 'Rendering…' }}</flux:text>
+                        </div>
+                    </div>
                     <div id="preview-layout" class="overflow-hidden">
                         <div id="preview-scaler" class="origin-top-left">
                             <iframe
@@ -1397,6 +1453,28 @@ PHP,
                         </div>
                     </div>
                 </div>
+
+                @if ($palette = $this->previewPalette())
+                    <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
+                        <flux:text size="sm">
+                            @if ($preview_mode === 'device')
+                                As shown on <span class="font-medium text-zinc-800 dark:text-white">{{ $palette['model'] }}</span>
+                            @else
+                                Raw HTML, before it is converted for <span class="font-medium text-zinc-800 dark:text-white">{{ $palette['model'] }}</span>
+                            @endif
+                        </flux:text>
+                        @if (! empty($palette['colors']))
+                            <div class="flex items-center gap-1" title="{{ $palette['palette'] }}">
+                                @foreach ($palette['colors'] as $color)
+                                    <span class="size-4 rounded-sm border border-zinc-300 dark:border-zinc-600" style="background-color: {{ $color }}" title="{{ $color }}"></span>
+                                @endforeach
+                            </div>
+                            <flux:text size="sm">{{ count($palette['colors']) }} colors</flux:text>
+                        @elseif ($palette['grays'])
+                            <flux:text size="sm">{{ $palette['grays'] }} {{ \Illuminate\Support\Str::plural('shade', $palette['grays']) }}</flux:text>
+                        @endif
+                    </div>
+                @endif
             </div>
         </flux:modal>
 
@@ -2269,6 +2347,8 @@ PHP,
         });
 
         $wire.on('preview-image-updated', ({ imageUrl, screenWidth, screenHeight }) => {
+            // preview-updated (dispatched first in the same response) clears the image; put it back
+            $wire.preview_image_url = imageUrl;
             previewNativeWidth = positiveNumberOrFallback(screenWidth, 800);
             previewNativeHeight = positiveNumberOrFallback(screenHeight, 480);
 
